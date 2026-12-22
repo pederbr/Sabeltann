@@ -9,6 +9,9 @@ CMD="/Applications/Whisky.app/Contents/Resources/WhiskyCmd"
 WINE_ROOT="$HOME/Library/Application Support/com.isaacmarovitz.Whisky/Libraries/Wine"
 GAME="drive_c/Program Files (x86)/Artplant/Kaptein Sabeltann - Grusomme Gabriels forbannelse"
 fail() { print -u2 "\nError: $1"; exit 1 }
+patch_file() {
+  perl -e 'open F,"+<",$ARGV[0] or die; binmode F; open P,"<",$ARGV[1] or die; while(<P>){my($o,$h)=split; seek F,$o,0; print F pack("H*",$h)} close F or die' "$1" "$2"
+}
 sha() { shasum -a 256 "$1" | cut -c1-64 }
 
 [[ -x "$CMD" ]] || fail "Whisky is not installed in /Applications."
@@ -37,12 +40,22 @@ print "Creating the launcher..."
 [[ "$(sha StartGame.exe)" == 8c617ce21bfb4aa03999bcc055da771b4a4cb10688c6b63332fbd3231c3cb988 ]] || fail "This is a different edition of the game, which this kit does not know."
 { cat "$HERE/../src/launcher-stub.bin"; tail -c +81921 StartGame.exe | head -c 797467 } > Sabeltann.exe
 
+X="Xtras/SWADCmpr.x32"
+if [[ "$(sha "$X")" == dd75853f47a8930b523a19842e1391e10a81aabb4baa56ece6fc0e476b2d9aea ]]; then
+  print "Applying the loading fix..."
+  chmod u+w "$X"; cp "$X" "$X.original"
+  patch_file "$X" "$HERE/swadcmpr.patch"
+  [[ "$(sha "$X")" == fa4470adf6f73ffda9e9bdf7f8141a18f8925eaf48a0f37d93e98a68b0e2ed92 ]] || fail "The loading fix did not apply correctly."
+else
+  print "Note: unknown version of $X, so the loading fix was skipped. Loading may be slow."
+fi
+
 SOUND=""
 DS="$WINE_ROOT/lib/wine/i386-windows/dsound.dll"
 if [[ "$(sha "$DS")" == 7c67f0ba10ad27e934dd8e69a7e4b64a4be7d1d61a09a0e0d05a41eed489d05c ]]; then
   print "Applying the sound fix..."
   cp "$DS" dsound.dll; chmod u+w dsound.dll
-  perl -e 'open F,"+<",$ARGV[0] or die; binmode F; open P,"<",$ARGV[1] or die; while(<P>){my($o,$h)=split; seek F,$o,0; print F pack("H*",$h)} close F or die' dsound.dll "$HERE/dsound.patch"
+  patch_file dsound.dll "$HERE/dsound.patch"
   [[ "$(sha dsound.dll)" == bd11b9c22caf4401ab588065116dee0513e97e08a16870c39c271221cd9c7422 ]] || fail "The sound fix did not apply correctly."
   SOUND='export WINEDLLOVERRIDES="dsound=n,b"'
 else
@@ -69,4 +82,4 @@ cat > "$APP/Contents/Info.plist" <<X
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 X
-print "\nDone! Open '$NAME' from ${APP:h} (or Spotlight). The first load takes about two minutes."
+print "\nDone! Open '$NAME' from ${APP:h} (or Spotlight). Loading takes about half a minute."

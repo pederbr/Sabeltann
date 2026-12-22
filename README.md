@@ -26,7 +26,7 @@ Keep Whisky installed: the game and your saves live in its "Kaptein Sabeltann" b
 
 ## Good to know
 
-- Loading takes up to two minutes on a Mac. "Laster inn…" is normal.
+- Loading takes about half a minute on a Mac. "Laster inn…" is normal.
 - The game shows "Pause" when its window isn't in front. Click it to continue.
 - Whisky is no longer being developed, so a future macOS may stop the Mac version from working.
 
@@ -39,6 +39,11 @@ game with its own Director engine. `StartGame.exe` isn't changed.
 On a Mac it also adds a copy of Wine's `dsound.dll` with a faster resampling loop, because the original
 is too slow under Rosetta and makes the sound choppy. Wine is licensed under the LGPL; the source of the
 change is in `src/dsound-fir.c` and `src/patch-dsound.py`.
+
+It also speeds up loading. The game spends most of its loading time decoding MP3 sound in `Xtras/SWADCmpr.x32`,
+using old floating-point code that is slow under Rosetta. The setup redirects those functions to the same code
+recompiled with SSE2 (`src/lift-x87.py`, `src/patch-swadcmpr.py`). The original file is kept as `SWADCmpr.x32.original`.
+Windows runs the old code at full speed, so it needs neither fix.
 
 ## Credits
 
