@@ -1,0 +1,72 @@
+#!/bin/zsh
+# Sets up Kaptein Sabeltann - Grusomme Gabriels forbannelse on an Apple Silicon Mac.
+# Usage: ./install.command [path to InstallKapteinSabeltann.exe on your disc]
+set -eu
+HERE="${0:A:h}"
+NAME="${SABELTANN_NAME:-Kaptein Sabeltann}"
+APP="${SABELTANN_APP:-$HOME/Applications/$NAME.app}"
+CMD="/Applications/Whisky.app/Contents/Resources/WhiskyCmd"
+WINE_ROOT="$HOME/Library/Application Support/com.isaacmarovitz.Whisky/Libraries/Wine"
+GAME="drive_c/Program Files (x86)/Artplant/Kaptein Sabeltann - Grusomme Gabriels forbannelse"
+fail() { print -u2 "\nError: $1"; exit 1 }
+sha() { shasum -a 256 "$1" | cut -c1-64 }
+
+[[ -x "$CMD" ]] || fail "Whisky is not installed in /Applications."
+[[ -x "$WINE_ROOT/bin/wine64" ]] || fail "Open Whisky once and let it finish its setup, then run this again."
+[[ -e "$APP" ]] && fail "$APP already exists. Remove it first if you want to reinstall."
+"$CMD" list | grep -qF "| $NAME " && fail "Whisky already has a bottle called '$NAME'. Delete it in Whisky first (this deletes its saves)."
+
+SETUP="${1:-}"
+if [[ -z "$SETUP" ]]; then
+  for f in "$HERE/.."/InstallKapteinSabeltann.exe(N) /Volumes/*/InstallKapteinSabeltann.exe(N); do SETUP="$f"; break; done
+fi
+[[ -f "$SETUP" ]] || fail "Insert your game disc, or give the path to InstallKapteinSabeltann.exe."
+
+export PATH="$WINE_ROOT/bin:$PATH" WINEDEBUG=-all WINEESYNC=1 WINEMSYNC=1
+print "Creating a Whisky bottle..."
+"$CMD" create "$NAME" >/dev/null
+export WINEPREFIX="$("$CMD" shellenv "$NAME" | sed -n 's/^export WINEPREFIX="\(.*\)"$/\1/p')"
+[[ -d "$WINEPREFIX" ]] || fail "Could not find the new bottle."
+wine64 wineboot --init >/dev/null 2>&1; wineserver -w
+wine64 winecfg /v winxp64 >/dev/null 2>&1
+print "Installing the game from your disc..."
+wine64 "$SETUP" /VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART >/dev/null 2>&1
+cd "$WINEPREFIX/$GAME" || fail "The game's installer did not finish."
+
+print "Creating the launcher..."
+[[ "$(sha StartGame.exe)" == 8c617ce21bfb4aa03999bcc055da771b4a4cb10688c6b63332fbd3231c3cb988 ]] || fail "This is a different edition of the game, which this kit does not know."
+{ cat "$HERE/../src/launcher-stub.bin"; tail -c +81921 StartGame.exe | head -c 797467 } > Sabeltann.exe
+
+SOUND=""
+DS="$WINE_ROOT/lib/wine/i386-windows/dsound.dll"
+if [[ "$(sha "$DS")" == 7c67f0ba10ad27e934dd8e69a7e4b64a4be7d1d61a09a0e0d05a41eed489d05c ]]; then
+  print "Applying the sound fix..."
+  cp "$DS" dsound.dll; chmod u+w dsound.dll
+  perl -e 'open F,"+<",$ARGV[0] or die; binmode F; open P,"<",$ARGV[1] or die; while(<P>){my($o,$h)=split; seek F,$o,0; print F pack("H*",$h)} close F or die' dsound.dll "$HERE/dsound.patch"
+  [[ "$(sha dsound.dll)" == bd11b9c22caf4401ab588065116dee0513e97e08a16870c39c271221cd9c7422 ]] || fail "The sound fix did not apply correctly."
+  SOUND='export WINEDLLOVERRIDES="dsound=n,b"'
+else
+  print "Note: unknown Wine version, so the sound fix was skipped. Sound may be choppy."
+fi
+
+mkdir -p "$APP/Contents/MacOS"
+cat > "$APP/Contents/MacOS/sabeltann" <<X
+#!/bin/zsh
+export PATH="$WINE_ROOT/bin:\$PATH"
+export WINEPREFIX="$WINEPREFIX"
+export WINEDEBUG=fixme-all WINEESYNC=1 WINEMSYNC=1
+$SOUND
+cd "\$WINEPREFIX/$GAME" || exit 1
+wine64 Sabeltann.exe > "\$HOME/Library/Logs/KapteinSabeltann.log" 2>&1
+X
+chmod +x "$APP/Contents/MacOS/sabeltann"
+cat > "$APP/Contents/Info.plist" <<X
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>$NAME</string>
+<key>CFBundleIdentifier</key><string>local.${${NAME:l}// /-}</string>
+<key>CFBundleExecutable</key><string>sabeltann</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+X
+print "\nDone! Open '$NAME' from ${APP:h} (or Spotlight). The first load takes about two minutes."

@@ -1,0 +1,45 @@
+# Kaptein Sabeltann – Grusomme Gabriels forbannelse
+
+Play Artplant's 2007 game on a modern Windows PC or an Apple Silicon Mac. No disc needed.
+
+## Download
+
+Get **Kaptein-Sabeltann.zip** from the [latest release](../../releases/latest) and unzip it.
+Don't use the green "Code" button: that download doesn't include the game.
+
+## Windows 10 / 11
+
+1. Open the `windows` folder and double-click **install.cmd**.
+   If Windows shows a blue warning, choose **More info → Run anyway**.
+2. Say yes to the administrator prompt.
+3. Start **Kaptein Sabeltann** from the desktop.
+
+The first time, the game may say it is adjusting settings and ask you to restart it. Just start it again.
+
+## Mac (Apple Silicon)
+
+1. Install [Whisky](https://github.com/Whisky-App/Whisky/releases) into Applications. Open it once and let it finish its setup.
+2. Open **Terminal**, type `zsh ` (with a space), drag `install.command` from the `mac` folder into the window, and press Enter.
+3. Open **Kaptein Sabeltann** with Spotlight (⌘ + Space).
+
+Keep Whisky installed: the game and your saves live in its "Kaptein Sabeltann" bottle.
+
+## Good to know
+
+- Loading takes up to two minutes on a Mac. "Laster inn…" is normal.
+- The game shows "Pause" when its window isn't in front. Click it to continue.
+- Whisky is no longer being developed, so a future macOS may stop the Mac version from working.
+
+## How it works
+
+The original `StartGame.exe` checks for the disc with SafeDisc, which Windows 10 and 11 no longer support.
+The setup installs the original game and adds a small replacement launcher, `Sabeltann.exe`, that starts the
+game with its own Director engine. `StartGame.exe` isn't changed.
+
+On a Mac it also adds a copy of Wine's `dsound.dll` with a faster resampling loop, because the original
+is too slow under Rosetta and makes the sound choppy. Wine is licensed under the LGPL; the source of the
+change is in `src/dsound-fir.c` and `src/patch-dsound.py`.
+
+## Credits
+
+The game is by Artplant and belongs to its rights holders. It is shared here with permission.

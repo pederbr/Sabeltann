@@ -1,0 +1,6 @@
+# The game itself is published as a release download, not in the repo.
+*.exe
+*.TMP
+autorun.inf
+dist/
+.DS_Store
