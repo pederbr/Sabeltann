@@ -1,0 +1,2 @@
+# Keep every file exactly as committed: the Mac script needs LF line endings, the Windows scripts CRLF.
+* -text
