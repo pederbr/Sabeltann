@@ -45,6 +45,11 @@ using old floating-point code that is slow under Rosetta. The setup redirects th
 recompiled with SSE2 (`src/lift-x87.py`, `src/patch-swadcmpr.py`). The original file is kept as `SWADCmpr.x32.original`.
 Windows runs the old code at full speed, so it needs neither fix.
 
+On Windows the setup instead fixes a startup crash. `Xtras/Shockwave 3D Asset.x32` copies the graphics driver's
+path into a 260-byte buffer, but modern drivers can register paths that are much longer. The setup changes one byte
+to make the buffer larger. The original file is kept as `Shockwave 3D Asset.x32.original`. The setup also points the
+game's own shortcuts to `Sabeltann.exe`.
+
 ## Credits
 
 The game is by Artplant and belongs to its rights holders. It is shared here with permission.

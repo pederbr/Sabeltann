@@ -42,7 +42,47 @@ try {
     $exe = Join-Path $game "Sabeltann.exe"
     [IO.File]::WriteAllBytes($exe, $new)
 
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Kaptein Sabeltann.lnk"))
+    # The game's 3D component puts the graphics driver's path in a 260-byte buffer. Modern drivers
+    # register much longer paths, so the game crashes at startup. This raises it to 16 KB.
+    $x3d = Join-Path $game "Xtras\Shockwave 3D Asset.x32"
+    $hash = (Get-FileHash -LiteralPath $x3d -Algorithm SHA256).Hash
+    if ($hash -eq "DD38F6790945FF1F9D21DC36A1C24529DC34B09E285219397BC03337CD886BCF") {
+        Write-Host "Applying the graphics driver fix..."
+        Copy-Item -LiteralPath $x3d -Destination "$x3d.original" -Force
+        $bytes = [IO.File]::ReadAllBytes($x3d)
+        $bytes[0xFA3E9] = 0x41    # buffer size 0x104 -> 0x4104
+        Set-ItemProperty -LiteralPath $x3d -Name IsReadOnly -Value $false
+        [IO.File]::WriteAllBytes($x3d, $bytes)
+        $hash = (Get-FileHash -LiteralPath $x3d -Algorithm SHA256).Hash
+        if ($hash -ne "3EF3167C2A90DC5BF0AEC1B0B2AB165EDFC6BFF8BEC253754375AA1D890FE73F") {
+            throw "The graphics driver fix did not apply correctly."
+        }
+    } elseif ($hash -ne "3EF3167C2A90DC5BF0AEC1B0B2AB165EDFC6BFF8BEC253754375AA1D890FE73F") {
+        Write-Host "Note: unknown version of the 3D component, so the graphics driver fix was skipped. The game may crash at startup."
+    }
+
+    # The game's installer makes shortcuts to StartGame.exe, which can't start on Windows 10/11.
+    # Remove its desktop icon (ours replaces it) and point the others to the new launcher.
+    $shell = New-Object -ComObject WScript.Shell
+    $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+    $name = "Kaptein Sabeltann - Grusomme Gabriels forbannelse"
+    $links = @(
+        (Join-Path $desktop "$name.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "Artplant\$name\$name.lnk"),
+        (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\$name.lnk")
+    )
+    foreach ($path in $links) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $link = $shell.CreateShortcut($path)
+        if ($link.TargetPath -ne $start) { continue }
+        if ((Split-Path $path) -eq $desktop) { Remove-Item -LiteralPath $path; continue }
+        $link.TargetPath = $exe
+        $link.WorkingDirectory = $game
+        $link.IconLocation = "$start,0"
+        $link.Save()
+    }
+
+    $link = $shell.CreateShortcut((Join-Path $desktop "Kaptein Sabeltann.lnk"))
     $link.TargetPath = $exe
     $link.WorkingDirectory = $game
     $link.IconLocation = "$start,0"
