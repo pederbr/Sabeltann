@@ -1,6 +1,6 @@
 # Adds the recompiled functions to SWADCmpr.x32 as a new section and redirects the originals to them.
 import struct,sys
-src,obj,dst=sys.argv[1:4]
+src,obj,dst=sys.argv[1:4]; SKIN=len(sys.argv)>4
 f=bytearray(open(src,'rb').read()); o=open(obj,'rb').read(); u=struct.unpack_from
 pe=u('<I',f,0x3c)[0]; ns=u('<H',f,pe+6)[0]; opt=pe+24; sh=opt+u('<H',f,pe+20)[0]
 base,sa,fa=u('<III',f,opt+28); secs=[u('<8sIIII',f,sh+40*i) for i in range(ns)]
@@ -38,6 +38,16 @@ while p<e:
         w=u('<H',f,p+8+2*k)[0]
         if w>>12==3: rel.append(pg+(w&0xfff))
     p+=sz
+dead=[]
+if len(sys.argv)>4:  # 3D component: blank the replaced code, so the file packs smaller
+    for w in sys.argv[4:]:
+        a,z=(int(q,16) for q in w.split('-')); dead.append((a,z)); f[off(a):off(z)]=b'\xcc'*(z-a)
+    a,z=0x6e60a,0x6e8af; dead.append((a,z)); f[off(a):off(z)]=b'\xcc'*(z-a)
+    fn=[at[sec]+v+rva for n,v,sec in sym.values() if n=='_skin@24'][0]
+    # push limit, out, bones, count, vertex, stream; call skin; jmp to end of loop
+    c=bytes.fromhex('ff75d4 ff75e0 8b55d0 ff7254 51 50 57'.replace(' ','')); c+=b'\xe8'+struct.pack('<i',fn-(a+len(c)+5)); c+=b'\xe9'+struct.pack('<i',z-(a+len(c)+5))
+    f[off(a):off(a)+len(c)]=c
+    rel=[r for r in rel if not any(a-4<r<z for a,z in dead)]; f[off(rr):off(rr)+rs]=bytes(rs)
 ent={int(n[3:],16):at[sec]+v+rva for n,v,sec in sym.values() if n.startswith('_r_')}
 for a,t in ent.items():
     assert not [r for r in rel if a-4<r<a+5]
