@@ -42,8 +42,12 @@ change is in `src/dsound-fir.c` and `src/patch-dsound.py`.
 
 It also speeds up loading. The game spends most of its loading time decoding MP3 sound in `Xtras/SWADCmpr.x32`,
 using old floating-point code that is slow under Rosetta. The setup redirects those functions to the same code
-recompiled with SSE2 (`src/lift-x87.py`, `src/patch-swadcmpr.py`). The original file is kept as `SWADCmpr.x32.original`.
-Windows runs the old code at full speed, so it needs neither fix.
+recompiled with SSE2 (`src/lift-x87.py`, `src/patch-pe.py`). The original file is kept as `SWADCmpr.x32.original`.
+Windows runs the old code at full speed, so it needs none of these fixes.
+
+Finally, it makes the picture smoother. The game animates its characters on the CPU, in the 3D component packed inside
+the launcher. The setup replaces that code (`src/skinning.c`) and the busiest vector maths with SSE2 versions. In testing,
+the first level went from about 34 to 150 frames per second.
 
 On Windows the setup instead fixes a startup crash. `Xtras/Shockwave 3D Asset.x32` copies the graphics driver's
 path into a 260-byte buffer, but modern drivers can register paths that are much longer. The setup changes one byte

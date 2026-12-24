@@ -1,8 +1,8 @@
 # Translates x87 functions of SWADCmpr.x32 to C, so they can be recompiled with SSE2.
-import re,sys,collections
-B=0x6d340000
+import re,sys,collections; sys.setrecursionlimit(9999)
+B=int(sys.argv[3],16); SZ=int(sys.argv[4],16); FTOL=int(sys.argv[5],16)
 asm,out=sys.argv[1:3]
-FUN=[(int(a,16),int(b,16)) for a,b in (x.split('-') for x in sys.argv[3:])]
+FUN=[(int(a,16),int(b,16)) for a,b in (x.split('-') for x in sys.argv[6:])]
 ins=[]
 for l in open(asm):
     m=re.match(r'\s*([0-9a-f]+): ((?:[0-9a-f]{2} )+)\s*(.*)',l)
@@ -12,14 +12,17 @@ starts={a for a,_ in FUN}
 def argc(a,z):
     r={int(t.split()[1],16)//4 if ' ' in t else 0 for x,t in ins if a<=x<z and t.startswith('ret')}
     assert len(r)==1; return r.pop()
-ARG={a:argc(a,z) for a,z in FUN}
-class Fn: pass
+ARG={}
+for a,z in list(FUN):
+    try: ARG[a]=argc(a,z)
+    except Exception: FUN.remove((a,z)); print('SKIP %x no single ret'%a)
+RETF=set(); AT={}
 def lift(a,z):
     body=[(x,t) for x,t in ins if a<=x<z]; idx={x:i for i,(x,_) in enumerate(body)}
     slots={}; labels=set(); code={}; state={}
     work=[(0,0,0,None,None)]  # index, esp delta, fpu depth, ebp delta, flags
     def slot(o,ty):
-        slots.setdefault((o,ty),0); return 's%s%d_%s'%('m' if o<0 else '',abs(o),ty)
+        slots.setdefault((o,ty),0); return 's%s%d_d'%('m' if o<0 else '',abs(o)) if ty=='d' else 's%s%d.%s'%('m' if o<0 else '',abs(o),ty)
     while work:
         i,esp,d,ebp,fl=work.pop()
         while True:
@@ -54,15 +57,15 @@ def lift(a,z):
                     if k=='slot': assert sz in(None,'dword'),t; return slot(e,'i')
                     return {'dword':'I32','word':'I16','byte':'I8',None:'I32'}[sz]+'(%s)'%e
                 v=int(o,0); 
-                return '(IMG+%d)'%(v-B) if B<=v<B+0x11000 else '%du'%(v&0xffffffff)
+                return '(IMG+%d)'%(v-B) if B<=v<B+SZ else '%du'%(v&0xffffffff)
             def fmem(o):
                 sz,(k,e)=ea(o)
                 if k=='slot': return slot(e,'d' if sz=='qword' else 'f')
                 return ('F64(%s)' if sz=='qword' else 'F32(%s)')%e
             st=lambda o:'f%d'%(d-1-(int(re.search(r'\((\d)\)',o)[1]) if '(' in o else 0))
             top='f%d'%(d-1); c=''; nxt=[i+1]; nd=d; nfl=fl; nesp=esp; nebp=ebp
-            SYM={'add':'+','sub':'-','mul':'*'}
-            m=re.match(r'f(add|mul|sub)(r?)(p?)$',op)
+            SYM={'add':'+','sub':'-','mul':'*','div':'/'}
+            m=re.match(r'f(add|mul|sub|div)(r?)(p?)$',op)
             if m:
                 s,r,p=SYM[m[1]],m[2],m[3]
                 if len(ops)==1: D,Y=top,fmem(ops[0])
@@ -72,14 +75,19 @@ def lift(a,z):
                 v='f%d'%d; nd+=1
                 c=v+'='+(st(ops[0]) if ops[0].startswith('st') else ('(double)(int)'+ival(ops[0]) if op=='fild' else fmem(ops[0])))+';'
             elif op=='fldz': c='f%d=0;'%d; nd+=1
+            elif op=='fxch': Y=st(ops[0]) if ops else 'f%d'%(d-2); c='{double t=%s;%s=%s;%s=t;}'%(top,top,Y,Y)
+            elif op=='fabs': c='%s=__builtin_fabs(%s);'%(top,top)
+            elif op=='fsqrt': c='%s=_mm_cvtsd_f64(_mm_sqrt_pd(_mm_set1_pd(%s)));'%(top,top)
+            elif op=='fld1': c='f%d=1;'%d; nd+=1
             elif op=='fchs': c='%s=-%s;'%(top,top)
             elif op in('fst','fstp'):
                 if ops[0].startswith('st'): c='%s=%s;'%(st(ops[0]),top)
                 else:
-                    D=fmem(ops[0]); c='%s=%s%s;'%(D,'(float)' if ('F32' in D or D.endswith('_f')) else '',top)
+                    D=fmem(ops[0]); c='%s=%s%s;'%(D,'(float)' if ('F32' in D or D.endswith('.f')) else '',top)
                 nd-=op=='fstp'
             elif op in('fcom','fcomp'):
                 Y=st(ops[0]) if ops[0].startswith('st') else fmem(ops[0]); c='ca=%s;cb=%s;'%(top,Y); nd-=op=='fcomp'
+            elif op=='fucompp': c='ca=%s;cb=f%d;'%(top,d-2); nd-=2
             elif op in('fnstsw','wait'): pass
             elif op=='sahf': nfl='f'
             elif op=='push':
@@ -110,19 +118,22 @@ def lift(a,z):
                 c={'shl':'%s=%s<<%s;'%(D,D,n),'shr':'%s=%s>>%s;'%(D,D,n),'sar':'%s=(U)((int)%s>>%s);'%(D,D,n),'neg':'%s=0-%s;'%(D,D)}[op]+'ia=%s;ib=0;'%D; nfl='i'
             elif op in('inc','dec'): D=ival(ops[0]); c='%s=%s%s1;ia=%s;ib=0;'%(D,D,'+' if op=='inc' else '-',D); nfl='i'
             elif op=='cmp': c='ia=%s;ib=%s;'%(ival(ops[0]),ival(ops[1])); nfl='i'
+            elif op=='test' and ops[0]=='ah': nfl='h'+str(int(ops[1],0))
             elif op=='test': c='ia=%s&%s;ib=0;'%(ival(ops[0]),ival(ops[1])); nfl='i'
             elif op=='call':
                 T=int(ops[0],16)-B
-                if T==0x2310: c='eax=(U)(int)%s;'%top; nd-=1
+                if T==FTOL: c='eax=(U)(int)%s;'%top; nd-=1
                 else:
                     assert T in ARG,(hex(x),t); n=ARG[T]
                     c='eax=r_%x(%s);ecx=edx=0xdeadbeef;'%(T,','.join(['ecx']+[slot(esp+4*q,'i') for q in range(n)])); nesp+=4*n
-            elif op=='ret': assert d==0 and esp==0,(hex(x),d,esp); c='return eax;'; nxt=[]
+            elif op=='ret': assert d==(a in RETF) and esp==0,(hex(x),d,esp); c='return f0;' if a in RETF else 'return eax;'; nxt=[]
             elif op[0]=='j':
                 T=int(ops[0],16)-B; labels.add(T)
                 if op=='jmp': c='goto L%x;'%T; nxt=[idx[T]]
                 else:
-                    if fl=='f': C={'jae':'ca>=cb','ja':'ca>cb','jb':'ca<cb','jbe':'ca<=cb','je':'ca==cb','jne':'ca!=cb'}[op]
+                    if fl and fl[0]=='h':
+                        C={('h5','jp'):'!(ca<cb)',('h5','jnp'):'ca<cb',('h65','jne'):'ca<=cb',('h65','je'):'!(ca<=cb)',('h65','jp'):'!(ca<=cb)',('h65','jnp'):'ca<=cb',('h68','jp'):'ca!=cb',('h68','jnp'):'ca==cb',('h1','jne'):'ca<cb',('h1','je'):'!(ca<cb)'}[(fl,op)]
+                    elif fl=='f': C={'jae':'ca>=cb','ja':'ca>cb','jb':'ca<cb','jbe':'ca<=cb','je':'ca==cb','jne':'ca!=cb'}[op]
                     else:
                         assert fl=='i',(hex(x),t)
                         q,u=op[1:],'(int)'
@@ -137,20 +148,24 @@ def lift(a,z):
     # overlapping slots of different type would break the variable model
     o=sorted((k,{'i':4,'f':4,'d':8}[ty],ty) for k,ty in slots)
     for p,q in zip(o,o[1:]):
-        if q[0]<p[0]+p[1]: print('OVERLAP',hex(a),p,q)
+        if q[0]<p[0]+p[1] and 'd' in(p[2],q[2]): print('OVERLAP',hex(a),p,q)
     args=['s%d_i'%(4+4*q) for q in range(n)]
-    s='static __forceinline U b_%x(U ecx%s){\n U eax=0,ebx=0,edx=0,esi=0,edi=0,ebp=0,ia=0,ib=0; double ca=0,cb=0,%s;\n'%(a,''.join(',U '+q for q in args),','.join('f%d=0'%k for k in range(8)))
+    if max([k for k,_ in slots]+[0])>=4+4*n: raise Exception('caller-cleaned arguments')
+    s='static __forceinline %s b_%x(U ecx%s){\n U eax=0,ebx=0,edx=0,esi=0,edi=0,ebp=0,ia=0,ib=0; double ca=0,cb=0,%s;\n'%('double' if a in RETF else 'U',a,''.join(',U '+q for q in args),','.join('f%d=0'%k for k in range(8)))
     for k,ty in sorted(slots):
-        v=slot(k,ty)
-        if v not in args: s+=' %s %s=0;\n'%({'i':'U','f':'float','d':'double'}[ty],v)
+        if ty=='d': s+=' double %s=0;\n'%slot(k,ty)
+    for k in sorted({k for k,ty in slots if ty!='d'}|{4+4*q for q in range(n)}):
+        s+=' union{U i;float f;} %s={%s};\n'%('s%s%d'%('m' if k<0 else '',abs(k)),'s%d_i'%k if 4<=k<4+4*n else '0')
     for x,_ in body:
         if x in labels: s+='L%x:;\n'%x
         if code.get(x): s+=' '+code[x]+'\n'
     s+='}\n'
     p='U ecx'+''.join(',U '+q for q in args); 
-    s+='__declspec(noinline) U __thiscall r_%x(%s){return b_%x(ecx%s);}\n'%(a,p,a,''.join(','+q for q in args))
+    s+='__declspec(noinline) %s __thiscall r_%x(%s){return b_%x(ecx%s);}\n'%('double' if a in RETF else 'U',a,p,a,''.join(','+q for q in args))
+    AT[a]=''.join('f' if (4+4*q,'f') in slots and (4+4*q,'i') not in slots else 'p' for q in range(n)) or '-'
     return s
-o='''typedef unsigned U; extern char IMGBASE[];
+o='''#include <emmintrin.h>
+typedef unsigned U; extern char IMGBASE[];
 #define IMG ((U)IMGBASE)
 #define I32(a) (*(U*)(a))
 #define I16(a) (*(unsigned short*)(a))
@@ -159,6 +174,13 @@ o='''typedef unsigned U; extern char IMGBASE[];
 #define F64(a) (*(double*)(a))
 int _fltused;
 '''
-for a,_ in FUN: o+='U __thiscall r_%x(U%s);\n'%(a,',U'*ARG[a])
-for a,z in FUN: o+=lift(a,z)
+OUT=[];ok=[]
+for a,z in FUN:
+    for rf in(0,1):
+        if rf: RETF.add(a)
+        try: OUT.append(lift(a,z)); ok.append(a); break
+        except Exception as e:
+            if rf: RETF.discard(a); print('SKIP %x'%a,type(e).__name__,str(e)[:110])
+for a in ok: o+='%s __thiscall r_%x(U%s);\n'%('double' if a in RETF else 'U',a,',U'*ARG[a])
+o+=''.join(OUT)+''.join('/*F %x %d %d %s*/\n'%(a,ARG[a],a in RETF,AT[a]) for a in ok)
 open(out,'w').write(o)

@@ -40,6 +40,9 @@ print "Creating the launcher..."
 [[ "$(sha StartGame.exe)" == 8c617ce21bfb4aa03999bcc055da771b4a4cb10688c6b63332fbd3231c3cb988 ]] || fail "This is a different edition of the game, which this kit does not know."
 { cat "$HERE/../src/launcher-stub.bin"; tail -c +81921 StartGame.exe | head -c 797467 } > Sabeltann.exe
 
+print "Applying the graphics fix..."
+/usr/bin/perl "$HERE/speed-up-3d.pl" Sabeltann.exe "$HERE/shockwave3d.patch" || print "Note: the graphics fix was skipped. The picture may be choppy."
+
 X="Xtras/SWADCmpr.x32"
 if [[ "$(sha "$X")" == dd75853f47a8930b523a19842e1391e10a81aabb4baa56ece6fc0e476b2d9aea ]]; then
   print "Applying the loading fix..."
