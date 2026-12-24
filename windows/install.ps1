@@ -1,28 +1,47 @@
 # Sets up Kaptein Sabeltann - Grusomme Gabriels forbannelse on Windows 10/11.
 # Usage: install.cmd ["path to InstallKapteinSabeltann.exe on your disc"]
-param([string]$Setup = "")
+#        update.cmd     (updates an installed game and keeps your saves)
+param([string]$Setup = "", [switch]$Update, [switch]$Elevated)
 $ErrorActionPreference = "Stop"
 try {
-    if (-not $Setup) {
+    $base = ${env:ProgramFiles(x86)}; if (-not $base) { $base = $env:ProgramFiles }
+    $game = Join-Path $base "Artplant\Kaptein Sabeltann - Grusomme Gabriels forbannelse"
+    $start = Join-Path $game "StartGame.exe"
+    $installed = Test-Path -LiteralPath $start
+    if ($Update -and -not $installed) { throw "The game is not installed. Use install.cmd to install it." }
+    if (-not $Setup -and -not $installed) {
         $places = @((Join-Path $PSScriptRoot "..\InstallKapteinSabeltann.exe"))
         $places += Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root + "InstallKapteinSabeltann.exe" }
         $Setup = $places | Where-Object { Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
     }
-    if (-not $Setup) { throw "Insert your game disc, or give the path to InstallKapteinSabeltann.exe." }
-    $Setup = (Resolve-Path -LiteralPath $Setup).ProviderPath
+    if (-not $Setup -and -not $installed) { throw "Insert your game disc, or give the path to InstallKapteinSabeltann.exe." }
+    if ($Setup) { $Setup = (Resolve-Path -LiteralPath $Setup).ProviderPath }
+    $done = "Done! Start 'Kaptein Sabeltann' from the desktop."
+    if ($Update) { $done = "Updated! Your saves and settings are unchanged." }
+    $done += "`nTo play in a window or change the keys, move the mouse to the top of the screen in the game."
+
+    if (Get-Process -Name Sabeltann -ErrorAction SilentlyContinue) { throw "The game is running. Save and quit it, then run this again." }
+    # Setup does not touch the saves. This copy is just in case. It is made here, before the administrator
+    # prompt, because that may switch to another user.
+    $saves = Join-Path $env:APPDATA "Sabeltann2"
+    if ($installed -and -not $Elevated -and (Test-Path -LiteralPath $saves)) {
+        $copy = Join-Path ([Environment]::GetFolderPath("MyDocuments")) ("Kaptein Sabeltann saves\" + (Get-Date -Format "yyyy-MM-dd_HH.mm.ss"))
+        New-Item -ItemType Directory -Path (Split-Path $copy) -Force | Out-Null
+        Copy-Item -LiteralPath $saves -Destination $copy -Recurse
+        Write-Host "Copied your saves to $copy"
+    }
 
     $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        $line = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Setup "{1}"' -f $PSCommandPath, $Setup
+        $line = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Elevated' -f $PSCommandPath
+        if ($Setup) { $line += ' -Setup "{0}"' -f $Setup }
+        if ($Update) { $line += ' -Update' }
         $p = Start-Process powershell -Verb RunAs -ArgumentList $line -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Setup did not finish." }
-        Write-Host "Done! Start 'Kaptein Sabeltann' from the desktop."
+        Write-Host $done
         exit 0
     }
 
-    $base = ${env:ProgramFiles(x86)}; if (-not $base) { $base = $env:ProgramFiles }
-    $game = Join-Path $base "Artplant\Kaptein Sabeltann - Grusomme Gabriels forbannelse"
-    $start = Join-Path $game "StartGame.exe"
     if (-not (Test-Path -LiteralPath $start)) {
         Write-Host "Installing the game from your disc..."
         Start-Process -FilePath $Setup -ArgumentList "/SILENT /SP- /NORESTART" -Wait
@@ -78,16 +97,16 @@ try {
         if ((Split-Path $path) -eq $desktop) { Remove-Item -LiteralPath $path; continue }
         $link.TargetPath = $exe
         $link.WorkingDirectory = $game
-        $link.IconLocation = "$start,0"
+        $link.IconLocation = "$exe,0"
         $link.Save()
     }
 
     $link = $shell.CreateShortcut((Join-Path $desktop "Kaptein Sabeltann.lnk"))
     $link.TargetPath = $exe
     $link.WorkingDirectory = $game
-    $link.IconLocation = "$start,0"
+    $link.IconLocation = "$exe,0"
     $link.Save()
-    Write-Host "Done! Start 'Kaptein Sabeltann' from the desktop."
+    Write-Host $done
 } catch {
     Write-Host ("Error: " + $_.Exception.Message) -ForegroundColor Red
     if ($Host.Name -eq "ConsoleHost") { Read-Host "Press Enter to close" | Out-Null }
